@@ -83,6 +83,7 @@ The backend health endpoint is `http://127.0.0.1:8000/status`. A `degraded` resp
 - `recognition.py` — image preprocessing, temporal smoothing, word formation
 - `ui/` — React and Vite interface
 - `tools/` — optional landmark data collection and classifier training
+- `notebooks/train_cnn_kaggle.ipynb` — the Kaggle notebook that trained the shipped CNN: public images only scored 27% on our own webcam images (domain shift), mixed training reached 99.8% on held-out custom images, and the greyscale model shipped here scored 98.5% on its test split
 - `docs/` — project plan and original write-up
 - `tests/` — recognition state-machine tests
 - `scripts/` — setup and launch scripts
