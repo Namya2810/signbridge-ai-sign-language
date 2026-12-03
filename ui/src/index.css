@@ -81,11 +81,12 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(52, 211, 153
   margin: 0 auto;
   padding: 18px clamp(16px, 3vw, 42px);
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(360px, .72fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(400px, .85fr);
   gap: 18px;
 }
-.camera-column { position: relative; min-width: 0; min-height: 0; }
-.camera-column .camera-shell { height: 100%; }
+.camera-column { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+.camera-wrap { position: relative; flex: 1; min-height: 0; }
+.camera-wrap .camera-shell { height: 100%; }
 .translation-overlay {
   position: absolute; z-index: 6; left: 50%; bottom: 26px;
   width: min(520px, calc(100% - 48px)); transform: translateX(-50%);
@@ -191,7 +192,53 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(52, 211, 153
 .sign-player-compact header { grid-column: 1 / -1; }
 .sign-player-compact .sign-stage { align-self: stretch; }
 
+/* Turn indicator in the top bar */
+.turn-badge { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; color: #cbd5e1; background: rgba(15,23,42,.72); font-size: .85rem; font-weight: 700; transition: background .2s, border-color .2s, color .2s; }
+.turn-signer { color: #6ee7b7; border-color: rgba(52,211,153,.45); background: rgba(16,185,129,.12); }
+.turn-speaker { color: #67e8f9; border-color: rgba(34,211,238,.45); background: rgba(8,145,178,.16); }
+
+/* Control bar under the camera */
+.control-bar { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.5fr); gap: 10px; }
+.control-bar .complete-button { height: 100%; }
+.bar-button { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 13px; color: #cbd5e1; background: #172236; font-size: .78rem; }
+.bar-button:disabled { cursor: not-allowed; opacity: .35; }
+.mic-toggle { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 13px; color: #94a3b8; background: #172236; text-align: left; }
+.mic-toggle > svg { flex: 0 0 auto; font-size: 1.05rem; }
+.mic-toggle span { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; }
+.mic-toggle strong { overflow: hidden; font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+.mic-level { display: block; height: 5px; overflow: hidden; border-radius: 999px; background: #26344a; }
+.mic-level b { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg,#22d3ee,#6ee7b7); transition: width .15s linear; }
+.mic-on { color: #67e8f9; border-color: rgba(34,211,238,.4); background: rgba(8,145,178,.14); }
+.mic-on.mic-hearing { color: #a5f3fc; border-color: rgba(34,211,238,.8); box-shadow: 0 0 0 3px rgba(34,211,238,.16); }
+.mic-on.mic-paused { color: #fcd34d; border-color: rgba(251,191,36,.4); background: rgba(245,158,11,.08); }
+.control-bar .control-error { grid-column: 1 / -1; }
+
+/* Speech -> sign panel under the chat */
+.conversation-panel > .chat-card { flex: 1.15 1 0; }
+.sign-panel { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 9px; overflow: auto; padding: 13px 14px; border: 1px solid rgba(34,211,238,.22); border-radius: 17px; background: rgba(15,23,42,.9); }
+.sign-panel-header { display: flex; align-items: center; gap: 10px; color: #67e8f9; }
+.sign-panel-header > svg { flex: 0 0 auto; font-size: 1.3rem; }
+.sign-panel-header h2 { margin: 0; color: #e2e8f0; font-size: .95rem; }
+.sign-panel-header p { margin: 2px 0 0; color: var(--muted); font-size: .7rem; }
+.sign-caption { margin: 0; color: #f8fafc; font-size: 1.15rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.sign-panel-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; border: 1px dashed rgba(148,163,184,.25); border-radius: 13px; color: #64748b; text-align: center; }
+.sign-panel-empty span { font-size: 1.6rem; }
+.sign-panel-empty p { margin: 6px 0 0; font-size: .76rem; }
+.sign-panel .sign-player-compact { grid-template-columns: minmax(130px, 44%) minmax(0, 1fr); align-items: start; }
+.sign-panel .sign-sequence { flex-wrap: wrap; justify-content: flex-start; overflow: visible; }
+.sign-panel .sign-navigation button, .sign-panel .sign-player-options button { padding: 7px 4px; }
+/* A deaf user cannot hear a new sentence arrive, so it is announced visually. */
+.sign-panel-new { animation: arrivalGlow 1.6s ease-out 2; }
+.message-new .message-bubble { animation: arrivalGlow 1.6s ease-out 2; }
+@keyframes arrivalGlow {
+  0% { box-shadow: 0 0 0 0 rgba(34,211,238,.75); border-color: rgba(34,211,238,.95); }
+  100% { box-shadow: 0 0 0 14px rgba(34,211,238,0); }
+}
+@keyframes softPulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
 @media (max-width: 1024px) {
+  .turn-badge { padding: 7px 12px; font-size: .78rem; }
+  .sign-panel { max-height: none; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .camera-shell { height: min(68vw, 590px); }
   .dashboard-grid aside { display: grid; grid-template-columns: 1fr 1fr; }
@@ -214,7 +261,12 @@ button:focus-visible, input:focus-visible { outline: 3px solid rgba(52, 211, 153
   .dashboard-grid aside { display: block; }
   .dashboard-grid aside > * + * { margin-top: 16px; }
   .conversation-layout { padding: 12px; }
-  .camera-column { height: 64vh; min-height: 430px; }
+  .camera-column { height: auto; min-height: 0; }
+  .camera-wrap { flex: none; height: 60vh; min-height: 380px; }
+  .control-bar { grid-template-columns: 1fr 1fr; }
+  .control-bar .complete-button, .control-bar .mic-toggle { grid-column: 1 / -1; }
+  .brand-lockup h1 { font-size: .95rem; }
+  .turn-badge { padding: 6px 10px; font-size: .72rem; }
   .translation-overlay { bottom: 18px; width: calc(100% - 28px); padding: 11px 14px; }
   .conversation-panel { min-height: 580px; border-radius: 18px; padding: 10px; }
   .sign-player-compact { grid-template-columns: 1fr; }

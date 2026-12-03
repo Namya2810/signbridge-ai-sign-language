@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from landmarks import LandmarkClassifier, hands_to_features, landmarks_to_pixels
 from recognition import PredictionSmoother, WordFormer, preprocess_frame
+from speech import ContinuousListener
 
 LOGGER = logging.getLogger("signbridge")
 logging.basicConfig(level=os.getenv("SIGNBRIDGE_LOG_LEVEL", "INFO"))
@@ -53,6 +54,7 @@ class Runtime:
     stt_result = ""
     stt_error = ""
     whisper: Any = None
+    whisper_lock = Lock()
 
 
 runtime = Runtime()
@@ -246,20 +248,31 @@ def speak(text: str) -> None:
         runtime.tts_busy = False
 
 
+def get_whisper():
+    """Load the Whisper speech model once and share it."""
+    with runtime.whisper_lock:
+        if runtime.whisper is None:
+            from faster_whisper import WhisperModel
+
+            runtime.whisper = WhisperModel(
+                os.getenv("SIGNBRIDGE_WHISPER_MODEL", "small"), compute_type="int8"
+            )
+    return runtime.whisper
+
+
+listener = ContinuousListener(is_app_speaking=lambda: runtime.tts_busy, get_whisper=get_whisper)
+
+
 def record_and_transcribe() -> None:
     with runtime.stt_lock:
         try:
             import sounddevice as sd
-            from faster_whisper import WhisperModel
 
             runtime.stt_status = "recording"
             audio = sd.rec(6 * 16_000, samplerate=16_000, channels=1, dtype="float32")
             sd.wait()
             runtime.stt_status = "processing"
-            if runtime.whisper is None:
-                runtime.whisper = WhisperModel(
-                    os.getenv("SIGNBRIDGE_WHISPER_MODEL", "small"), compute_type="int8"
-                )
+            get_whisper()
             samples = audio.flatten()
             peak = float(np.max(np.abs(samples)))
             if peak > 1e-4:
@@ -309,6 +322,7 @@ def tts(body: TextRequest) -> dict:
         raise HTTPException(status_code=422, detail="Text cannot be empty")
     if runtime.tts_busy:
         raise HTTPException(status_code=409, detail="Text-to-speech is already running")
+    runtime.tts_busy = True  # set now, so the listener pauses before audio starts
     Thread(target=speak, args=(text,), daemon=True).start()
     return {"ok": True, "speaking": text}
 
@@ -364,6 +378,29 @@ async def websocket_predict(websocket: WebSocket) -> None:
     except Exception:
         LOGGER.exception("Prediction WebSocket failed")
         await websocket.close(code=1011)
+
+
+@app.post("/listen/start")
+def listen_start() -> dict:
+    """Keep the microphone open and transcribe each sentence as it ends."""
+    listener.start()
+    return {"ok": True, "state": listener.state}
+
+
+@app.post("/listen/stop")
+def listen_stop() -> dict:
+    listener.stop()
+    return {"ok": True, "state": "off"}
+
+
+@app.get("/listen/events")
+def listen_events(after: int = 0) -> dict:
+    return {
+        "state": listener.state,
+        "error": listener.error,
+        "level": round(min(listener.level * 20, 1.0), 3),
+        "events": listener.events_after(after),
+    }
 
 
 @app.post("/clear")

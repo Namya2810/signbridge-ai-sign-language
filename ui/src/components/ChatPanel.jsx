@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FaVolumeUp } from "react-icons/fa";
 
-export default function ChatPanel({ messages, draft, prediction, autoCompleteAt, onSpeak }) {
+export default function ChatPanel({ messages, draft, prediction, autoCompleteAt, onSpeak, highlightId }) {
   const listRef = useRef(null);
   const [clock, setClock] = useState(0);
 
@@ -26,10 +26,10 @@ export default function ChatPanel({ messages, draft, prediction, autoCompleteAt,
 
       <div className="chat-messages" ref={listRef} aria-live="polite">
         {messages.length === 0 && !draft && (
-          <div className="chat-empty"><span>🤟</span><strong>Start a conversation</strong><p>Sign in the camera or tap the microphone.</p></div>
+          <div className="chat-empty"><span>🤟</span><strong>Start a conversation</strong><p>Sign in front of the camera, or turn the microphone on and speak.</p></div>
         )}
         {messages.map((message) => (
-          <article key={message.id} className={`message-row message-${message.role}`}>
+          <article key={message.id} className={`message-row message-${message.role} ${message.id === highlightId ? "message-new" : ""}`}>
             <div className="message-label">{message.role === "signer" ? "Signed message" : "Spoken message"}</div>
             <div className="message-bubble">
               <p>{message.text}</p>

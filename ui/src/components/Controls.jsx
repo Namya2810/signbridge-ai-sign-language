@@ -1,68 +1,52 @@
-import { useEffect, useState } from "react";
-import { FaBackspace, FaCheck, FaMicrophone, FaTrash } from "react-icons/fa";
+import { useState } from "react";
+import { FaBackspace, FaCheck, FaMicrophone, FaMicrophoneSlash, FaTrash } from "react-icons/fa";
 
-const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+const MIC_LABEL = {
+  off: "Microphone off",
+  loading: "Starting…",
+  listening: "Listening",
+  hearing: "Hearing speech",
+  transcribing: "Transcribing",
+  paused: "Paused while speaking",
+  error: "Microphone error",
+  offline: "Speech offline",
+};
 
-export default function Controls({ draft, onComplete, onSpeechResult, onClear, onBackspace }) {
-  const [sttStatus, setSttStatus] = useState("idle");
+export default function Controls({ draft, onComplete, onClear, onBackspace, listener }) {
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!["starting", "recording", "processing"].includes(sttStatus)) return undefined;
-    const poll = window.setInterval(async () => {
-      try {
-        const response = await fetch(`${API}/stt/result`);
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        setSttStatus(data.status);
-        if (data.status === "done") {
-          onSpeechResult?.(data.result || "");
-          window.clearInterval(poll);
-        } else if (data.status === "error") {
-          setError(data.error || "Speech recognition failed.");
-          window.clearInterval(poll);
-        }
-      } catch {
-        setError("Cannot reach the speech service.");
-        setSttStatus("error");
-        window.clearInterval(poll);
-      }
-    }, 700);
-    return () => window.clearInterval(poll);
-  }, [sttStatus, onSpeechResult]);
-
-  const listen = async () => {
-    setError("");
-    try {
-      const response = await fetch(`${API}/stt/start`, { method: "POST" });
-      if (!response.ok) throw new Error();
-      setSttStatus("starting");
-    } catch {
-      setError("Microphone recording could not start.");
-      setSttStatus("error");
-    }
-  };
 
   const run = async (action, failureMessage) => {
     setError("");
     try { await action(); } catch { setError(failureMessage); }
   };
 
-  const listening = ["starting", "recording", "processing"].includes(sttStatus);
-  const micLabel = { idle: "Speak", starting: "Starting…", recording: "Listening…", processing: "Transcribing…", done: "Speak again", error: "Try microphone" }[sttStatus];
+  const micOn = listener.enabled;
+  const shownError = error || listener.error;
 
   return (
-    <div className="control-stack">
-      {error && <p className="control-error" role="alert">{error}</p>}
+    <div className="control-bar">
       <button className="complete-button" onClick={() => run(onComplete, "Could not complete this message.")} disabled={!draft}>
-        <FaCheck /><span><strong>Complete & Speak</strong><small>Add the signed text to chat and read it aloud</small></span>
+        <FaCheck /><span><strong>Complete & Speak</strong><small>Or lower your hand for 5 s</small></span>
       </button>
-      <div className="secondary-controls">
-        <button className={listening ? "mic-active" : ""} onClick={listen} disabled={listening}><FaMicrophone /><span>{micLabel}</span></button>
-        <button onClick={() => run(onBackspace, "Could not delete the last character.")} disabled={!draft}><FaBackspace /><span>Delete</span></button>
-        <button onClick={() => run(onClear, "Could not clear the live draft.")} disabled={!draft}><FaTrash /><span>Clear</span></button>
-      </div>
-      <p className="control-hint">Lower your hand for 5 seconds to complete automatically.</p>
+      <button className="bar-button" onClick={() => run(onBackspace, "Could not delete the last character.")} disabled={!draft}>
+        <FaBackspace /><span>Delete</span>
+      </button>
+      <button className="bar-button" onClick={() => run(onClear, "Could not clear the live draft.")} disabled={!draft}>
+        <FaTrash /><span>Clear</span>
+      </button>
+      <button
+        className={`mic-toggle ${micOn ? "mic-on" : ""} mic-${listener.state}`}
+        onClick={micOn ? listener.stop : listener.start}
+        aria-pressed={micOn}
+        aria-label={micOn ? "Turn microphone off" : "Turn microphone on"}
+      >
+        {micOn ? <FaMicrophone /> : <FaMicrophoneSlash />}
+        <span>
+          <strong>{micOn ? MIC_LABEL[listener.state] || "Listening" : "Turn mic on"}</strong>
+          <i className="mic-level" aria-hidden="true"><b style={{ width: `${Math.round((micOn ? listener.level : 0) * 100)}%` }} /></i>
+        </span>
+      </button>
+      {shownError && <p className="control-error" role="alert">{shownError}</p>}
     </div>
   );
 }

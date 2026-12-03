@@ -85,11 +85,16 @@ You can also launch the two services separately:
 
 ## Conversation flow
 
-- Camera gestures build a live draft beside the video.
+The screen has three parts: the camera on the left, the chat on the right, and the **Speech → Sign** panel under the chat. A badge in the top bar shows whose turn it is (signing, speaking, or waiting).
+
+- Camera gestures build a live draft on the video.
 - **Complete & Speak** adds the draft as a signed-message chat bubble and reads it aloud.
 - A five-second no-hand pause completes the same action automatically.
-- **Speak** records a six-second microphone message and adds the transcription as a spoken-message bubble.
-- The sign playback panel shows that spoken message character-by-character at one-second intervals and loops until it is closed or replaced by the next spoken message.
+- **Turn mic on** keeps the microphone open. Each sentence is transcribed when the speaker pauses (about 0.8 s of quiet), added to the chat, and shown in the Speech → Sign panel. A level bar shows that the microphone hears sound. Listening pauses while SignBridge reads a signed message aloud, so it never transcribes its own voice. Background noise such as a fan is learned automatically.
+- New spoken sentences glow in the chat and in the sign panel, because the person reading them cannot hear them arrive.
+- The sign panel spells the sentence letter by letter at one-second intervals and loops until the next sentence arrives.
+
+The microphone is opened by the backend on the computer running it. Turn the mic off when it is not needed: it hears everything in the room.
 
 ## Configuration
 
