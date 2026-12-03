@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from landmarks import LandmarkClassifier, hands_to_features, landmarks_to_pixels
 from recognition import PredictionSmoother, WordFormer, preprocess_frame
 
 LOGGER = logging.getLogger("signbridge")
@@ -26,12 +27,18 @@ logging.basicConfig(level=os.getenv("SIGNBRIDGE_LOG_LEVEL", "INFO"))
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = Path(os.getenv("SIGNBRIDGE_MODEL", BASE_DIR / "sign_model_grey.keras"))
 ENCODER_PATH = Path(os.getenv("SIGNBRIDGE_ENCODER", BASE_DIR / "label_encoder_grey.pkl"))
+LANDMARK_MODEL_PATH = Path(os.getenv("SIGNBRIDGE_LANDMARK_MODEL", BASE_DIR / "landmark_model.npz"))
+# "auto" uses the landmark model when it exists, otherwise the image CNN.
+RECOGNIZER = os.getenv("SIGNBRIDGE_RECOGNIZER", "auto").lower()
 MAX_FRAME_BYTES = 2_500_000
 
 
 class Runtime:
+    mode = "none"
     model: Any = None
     encoder: Any = None
+    landmark_model: Any = None
+    classes: list[str] = []
     model_error: str | None = None
     input_size = (64, 64)
     predict_lock = Lock()
@@ -54,28 +61,17 @@ runtime = Runtime()
 def load_recognition_model() -> None:
     """Load model assets without making the whole API crash on failure."""
     try:
-        if not MODEL_PATH.is_file():
-            raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
-        if not ENCODER_PATH.is_file():
-            raise FileNotFoundError(f"Label encoder not found: {ENCODER_PATH}")
-
-        os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
-        import tensorflow as tf
-
-        runtime.model = tf.keras.models.load_model(MODEL_PATH, compile=False)
-        with ENCODER_PATH.open("rb") as handle:
-            runtime.encoder = pickle.load(handle)
-
-        shape = runtime.model.input_shape
-        if not isinstance(shape, tuple) or len(shape) != 4:
-            raise ValueError(f"Unsupported model input shape: {shape}")
-        runtime.input_size = (int(shape[2]), int(shape[1]))
-        output_classes = int(runtime.model.output_shape[-1])
-        if output_classes != len(runtime.encoder.classes_):
-            raise ValueError(
-                f"Model has {output_classes} outputs but encoder has "
-                f"{len(runtime.encoder.classes_)} classes"
-            )
+        use_landmarks = RECOGNIZER == "landmark" or (
+            RECOGNIZER == "auto" and LANDMARK_MODEL_PATH.is_file()
+        )
+        if use_landmarks:
+            # Landmark mode needs only NumPy + MediaPipe; TensorFlow is never loaded.
+            runtime.landmark_model = LandmarkClassifier(LANDMARK_MODEL_PATH)
+            runtime.classes = runtime.landmark_model.classes
+            runtime.mode = "landmark"
+        else:
+            load_cnn_model()
+        output_classes = len(runtime.classes)
         runtime.model_error = None
         try:
             import mediapipe as mp
@@ -89,12 +85,43 @@ def load_recognition_model() -> None:
         except Exception:
             runtime.hand_detector = None
             LOGGER.exception("MediaPipe hand tracking is unavailable")
-        LOGGER.info("Recognition model ready with %s classes", output_classes)
+        LOGGER.info("Recognition model ready (%s mode, %s classes)", runtime.mode, output_classes)
     except Exception as exc:
         runtime.model = None
         runtime.encoder = None
+        runtime.landmark_model = None
+        runtime.classes = []
+        runtime.mode = "none"
         runtime.model_error = str(exc)
         LOGGER.exception("Recognition model could not be loaded")
+
+
+def load_cnn_model() -> None:
+    """Load the original 64x64 image CNN (used when no landmark model exists)."""
+    if not MODEL_PATH.is_file():
+        raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
+    if not ENCODER_PATH.is_file():
+        raise FileNotFoundError(f"Label encoder not found: {ENCODER_PATH}")
+
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+    import tensorflow as tf
+
+    runtime.model = tf.keras.models.load_model(MODEL_PATH, compile=False)
+    with ENCODER_PATH.open("rb") as handle:
+        runtime.encoder = pickle.load(handle)
+
+    shape = runtime.model.input_shape
+    if not isinstance(shape, tuple) or len(shape) != 4:
+        raise ValueError(f"Unsupported model input shape: {shape}")
+    runtime.input_size = (int(shape[2]), int(shape[1]))
+    output_classes = int(runtime.model.output_shape[-1])
+    if output_classes != len(runtime.encoder.classes_):
+        raise ValueError(
+            f"Model has {output_classes} outputs but encoder has "
+            f"{len(runtime.encoder.classes_)} classes"
+        )
+    runtime.classes = [str(c) for c in runtime.encoder.classes_]
+    runtime.mode = "cnn"
 
 
 @asynccontextmanager
@@ -119,23 +146,24 @@ class TextRequest(BaseModel):
     text: str
 
 
-def locate_hand(frame: np.ndarray) -> tuple[np.ndarray, bool]:
+def locate_hand(frame: np.ndarray) -> tuple[np.ndarray, bool, list[np.ndarray]]:
     """Return a quality-checked crop containing every detected hand.
 
     Several bundled ISL reference signs use two hands. Cropping only the first
     hand removes important shape information and makes the CNN guess. Tiny or
     mostly off-frame detections are rejected before classification as well.
+    The third value holds each hand's landmarks in pixels for the landmark model.
     """
     if runtime.hand_detector is None:
         # Never guess hand presence from generic image edges: faces, curtains,
         # and furniture otherwise become high-confidence false gestures.
-        return frame, False
+        return frame, False, []
 
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     with runtime.detector_lock:
         result = runtime.hand_detector.process(rgb)
     if not result.multi_hand_landmarks:
-        return frame, False
+        return frame, False, []
 
     height, width = frame.shape[:2]
     points = [
@@ -162,21 +190,25 @@ def locate_hand(frame: np.ndarray) -> tuple[np.ndarray, bool]:
         and in_frame >= len(points) - 2
     )
     if not quality_ok:
-        return frame, False
+        return frame, False, []
 
+    hands = [landmarks_to_pixels(h, width, height) for h in result.multi_hand_landmarks]
     side = max(box_width, box_height) * 1.7
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     left = max(int(cx - side / 2), 0)
     top = max(int(cy - side / 2), 0)
     right = min(int(cx + side / 2), width)
     bottom = min(int(cy + side / 2), height)
-    return frame[top:bottom, left:right], right > left and bottom > top
+    return frame[top:bottom, left:right], right > left and bottom > top, hands
 
 
 def predict_probabilities(frame: np.ndarray) -> tuple[np.ndarray | None, bool]:
-    hand_crop, hand_present = locate_hand(frame)
+    hand_crop, hand_present, hands = locate_hand(frame)
     if not hand_present:
         return None, False
+    if runtime.mode == "landmark":
+        features = hands_to_features(hands)
+        return runtime.landmark_model.predict_proba(features)[0], True
     batch = preprocess_frame(hand_crop, runtime.input_size)
     with runtime.predict_lock:
         predictions = runtime.model.predict(batch, verbose=0)
@@ -251,7 +283,7 @@ def record_and_transcribe() -> None:
 
 @app.get("/status")
 def status() -> dict:
-    model_ready = runtime.model is not None and runtime.encoder is not None
+    model_ready = bool(runtime.classes)
     hand_tracking_ready = runtime.hand_detector is not None
     ready = model_ready and hand_tracking_ready
     return {
@@ -259,10 +291,13 @@ def status() -> dict:
         "recognition_ready": ready,
         "model_ready": model_ready,
         "hand_tracking_ready": hand_tracking_ready,
-        "model": MODEL_PATH.name,
-        "recognition_mode": "alphabet_static_cnn",
+        "model": LANDMARK_MODEL_PATH.name if runtime.mode == "landmark" else MODEL_PATH.name,
+        "recognition_mode": {
+            "landmark": "alphabet_hand_landmark_mlp",
+            "cnn": "alphabet_static_cnn",
+        }.get(runtime.mode, "unavailable"),
         "planned_mode": "30_frame_holistic_lstm_full_words",
-        "classes": len(runtime.encoder.classes_) if ready else 0,
+        "classes": len(runtime.classes) if ready else 0,
         "error": runtime.model_error,
     }
 
@@ -300,7 +335,7 @@ def stt_result() -> dict:
 @app.websocket("/ws/predict")
 async def websocket_predict(websocket: WebSocket) -> None:
     await websocket.accept()
-    if runtime.model is None or runtime.encoder is None or runtime.hand_detector is None:
+    if not runtime.classes or runtime.hand_detector is None:
         message = runtime.model_error or "MediaPipe hand tracking is unavailable"
         await websocket.send_json({"type": "error", "message": message})
         await websocket.close(code=1013)
@@ -313,7 +348,7 @@ async def websocket_predict(websocket: WebSocket) -> None:
             probabilities, hand_present = await asyncio.to_thread(predict_probabilities, frame)
             if hand_present and probabilities is not None:
                 index, confidence, margin = smoother.update(probabilities)
-                letter = str(runtime.encoder.classes_[index])
+                letter = runtime.classes[index]
             else:
                 smoother.reset()
                 letter, confidence, margin = "", 0.0, 0.0

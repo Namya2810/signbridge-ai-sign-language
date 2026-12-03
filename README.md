@@ -4,7 +4,27 @@ SignBridge is a local Indian Sign Language assistant. A React camera interface s
 
 ## Current status versus the final plan
 
-The included `sign_model_grey.keras` is a static 36-class alphabet/number CNN. It is **Phase 1**, not the final dynamic-word model described in the project write-up. The interface labels this honestly as **Alphabet prototype**.
+The app recognizes the 36 static ISL alphabet/number signs. It is **Phase 1**, not the final dynamic-word model described in the project write-up. The interface labels this honestly as **Alphabet prototype**.
+
+### Landmark model (default)
+
+`landmark_model.npz` classifies MediaPipe hand landmarks (up to two hands, 21 points each) instead of camera pixels, so lighting and background matter far less. It is a small neural network that runs in plain NumPy: about 0.2 ms per prediction, 406 KB, and TensorFlow is not loaded at all.
+
+| | Landmark model | Image CNN (`sign_model_grey.keras`) |
+|---|---|---|
+| Held-out webcam images (last 20% of each letter, never trained on) | 96.5% | — |
+| Held-out public dataset images | 85.8% | — |
+| 24 held-out mirrored webcam frames through the backend | 22 / 24 | 10 / 24 |
+| Time per camera frame (hand tracking + model) | ~21 ms | ~80 ms |
+
+Known weak spots: `O`/`0` are the same hand shape in ISL, and `H`/`N`/`M`/`R` are close. The backend uses the landmark model whenever `landmark_model.npz` exists. Set `SIGNBRIDGE_RECOGNIZER=cnn` to use the old image CNN.
+
+Retrain it from the local dataset:
+
+```powershell
+.\.venv\Scripts\python tools\extract_landmarks.py      # ~9 min, resumable; writes landmark_data/
+.\.venv\Scripts\python tools\train_landmark_model.py   # ~2 min; writes landmark_model.npz
+```
 
 The final documented target is a privacy-first, bi-directional conversation system using MediaPipe Holistic landmarks and a 30-frame LSTM sequence model for full-word gestures. Completing that phase requires collecting labelled landmark sequences and training/exporting a new sequence model; those sequence datasets and models are not part of this repository yet.
 
@@ -87,5 +107,7 @@ The backend health endpoint is `http://127.0.0.1:8000/status`. A `degraded` resp
 - `docs/` — project plan and original write-up
 - `tests/` — recognition state-machine tests
 - `scripts/` — setup and launch scripts
-- `sign_model_grey.keras` / `label_encoder_grey.pkl` — active recognition assets
+- `landmarks.py` — landmark features and the NumPy classifier, shared by training and the backend
+- `landmark_model.npz` — active landmark recognition model
+- `sign_model_grey.keras` / `label_encoder_grey.pkl` — older image CNN (fallback)
 - `isl_dataset/` — local-only training images (about 2.4 GB, 90,000 files; not committed, see `.gitignore`). It is not needed to run the app. `tools/collect_data.py` and `tools/train_classifier.py` use `landmark_data/landmarks.csv` (also not committed) instead.
