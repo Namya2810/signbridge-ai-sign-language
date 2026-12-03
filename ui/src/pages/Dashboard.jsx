@@ -3,11 +3,18 @@ import Navbar from "../components/Navbar";
 import CameraFeed from "../components/CameraFeed";
 import ChatPanel from "../components/ChatPanel";
 import Controls from "../components/Controls";
-import SignDisplay from "../components/SignDisplay";
+import SignPanel from "../components/SignPanel";
+import useListener from "../hooks/useListener";
 
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const AUTO_COMPLETE_MS = 5000;
 
+/**
+ * Three-part conversation screen:
+ *   left  — camera for the person who signs (their live sentence builds up on it)
+ *   right — chat with both sides of the conversation
+ *   right, below the chat — what the hearing person said, shown as signs
+ */
 export default function Dashboard() {
   const [prediction, setPrediction] = useState(null);
   const [connection, setConnection] = useState("connecting");
@@ -73,6 +80,10 @@ export default function Dashboard() {
     setSignPlayback(message);
   }, []);
 
+  const listener = useListener(handleSpeechResult);
+  const { stop: stopListening } = listener;
+  useEffect(() => () => { stopListening(); }, [stopListening]);
+
   const handleBackspace = useCallback(async () => {
     const response = await fetch(`${API}/backspace`, { method: "POST" });
     if (!response.ok) throw new Error("Could not delete the last character");
@@ -80,23 +91,39 @@ export default function Dashboard() {
     setPrediction((previous) => ({ ...(previous || {}), current_sentence: data.sentence }));
   }, []);
 
+  const turn = ["hearing", "transcribing"].includes(listener.state)
+    ? "speaker"
+    : prediction?.hand_present || draft
+      ? "signer"
+      : "idle";
+  const latestSpeakerId = [...messages].reverse().find((m) => m.role === "speaker")?.id;
+
   return (
     <div className="app-shell">
-      <Navbar connection={connection} />
+      <Navbar connection={connection} turn={turn} listenerState={listener.state} />
       <main className="conversation-layout">
         <section className="camera-column">
-          <CameraFeed onPrediction={handlePrediction} onConnectionChange={setConnection} />
-          <div className="translation-overlay" aria-live="polite">
-            <span>Live gesture draft</span>
-            <strong>{draft || "Show one hand to begin"}</strong>
-            <small>
-              {prediction?.hand_present
-                ? `${prediction?.pred_letter || "Checking gesture"} · ${prediction?.confidence || 0}% confidence`
-                : draft
-                  ? "Hand lowered — message completes after 5 seconds"
-                  : "No hand detected — predictions paused"}
-            </small>
+          <div className="camera-wrap">
+            <CameraFeed onPrediction={handlePrediction} onConnectionChange={setConnection} />
+            <div className="translation-overlay" aria-live="polite">
+              <span>Live gesture draft</span>
+              <strong>{draft || "Show your hand sign to begin"}</strong>
+              <small>
+                {prediction?.hand_present
+                  ? `${prediction?.pred_letter || "Checking gesture"} · ${prediction?.confidence || 0}% confidence`
+                  : draft
+                    ? "Hand lowered — message is spoken after 5 seconds"
+                    : "No hand detected — predictions paused"}
+              </small>
+            </div>
           </div>
+          <Controls
+            draft={draft}
+            onComplete={completeDraft}
+            onClear={clearBackendDraft}
+            onBackspace={handleBackspace}
+            listener={listener}
+          />
         </section>
 
         <aside className="conversation-panel">
@@ -106,27 +133,9 @@ export default function Dashboard() {
             prediction={prediction}
             autoCompleteAt={autoCompleteAt}
             onSpeak={speak}
+            highlightId={latestSpeakerId}
           />
-
-          {signPlayback && (
-            <div className="speech-reference">
-              <div className="speech-reference-heading">
-                <div><span>Speech → sign playback</span><strong>{signPlayback.text}</strong></div>
-                <button onClick={() => setSignPlayback(null)} aria-label="Close sign playback">×</button>
-              </div>
-              <SignDisplay key={signPlayback.id} sentence={signPlayback.text} autoPlay interval={1000} compact />
-            </div>
-          )}
-
-          <div className="conversation-controls">
-            <Controls
-              draft={draft}
-              onComplete={completeDraft}
-              onSpeechResult={handleSpeechResult}
-              onClear={clearBackendDraft}
-              onBackspace={handleBackspace}
-            />
-          </div>
+          <SignPanel message={signPlayback} listenerState={listener.state} />
         </aside>
       </main>
     </div>
